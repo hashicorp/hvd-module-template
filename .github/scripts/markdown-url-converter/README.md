@@ -42,6 +42,8 @@ python convert_markdown_urls.py --repo="owner/repo" --release="0.1.0" docs/
 
 This will create URLs in the format: `https://github.com/owner/repo/blob/0.1.0/path/to/file`
 
+Images are converted to raw content URLs instead, in the format: `https://raw.githubusercontent.com/owner/repo/0.1.0/path/to/image.png`. The Terraform Registry cannot render images from `github.com/.../blob/...` URLs because they return an HTML page rather than the image.
+
 ### Command line options
 
 ```pre
@@ -113,7 +115,7 @@ python convert_markdown_urls.py --repo="owner/repo" --release="v1.0.0" --dry-run
 The script handles various Markdown URL formats:
 
 1. Inline links: `[text](url)`
-2. Image links: `![alt](url)`
+2. Image links: `![alt](url)` and `<img src="url">`
 3. Reference-style definitions: `[ref]: url`
 
 ### Nested directory handling
@@ -133,6 +135,8 @@ docs/
 ### URL conversion rules
 
 - Relative URLs are converted to absolute URLs
+- With `--repo`, relative image URLs use `raw.githubusercontent.com` and other links use `github.com/.../blob/...`
+- With `--base-url`, images and links use the same base URL
 - Already absolute URLs (starting with `http://` or `https://`) are left unchanged
 - Fragment links (starting with `#`) are left unchanged
 - `mailto:` links are left unchanged
