@@ -115,6 +115,7 @@ tasks:
         python .github/scripts/markdown-url-converter/markdown-url-converter.py --repo="{{.REPO_OWNER}}/{{.MOD_REPO}}" --release="{{.MOD_RELEASE}}" --overwrite .
       - git commit --allow-empty -am "Release version ${MOD_RELEASE}"
       - |
+        RELEASE_LINKS_COMMIT="$(git rev-parse HEAD)"
         MOD_RELEASE_CLEAN="${MOD_RELEASE}"
         case "$MOD_RELEASE_CLEAN" in
           [0-9]*.[0-9]*.[0-9]*)
@@ -191,6 +192,16 @@ tasks:
         git commit -m "chore: update CHANGELOG.md for ${RELEASE_DISPLAY}"
 
         git tag -a ${MOD_RELEASE} -m "${MOD_RELEASE} release"
+
+        # The tag keeps the absolute, version-pinned links for the Terraform Registry.
+        # Revert them on the release branch so main keeps relative links after the release PR merges.
+        if ! git diff --quiet "${RELEASE_LINKS_COMMIT}^" "${RELEASE_LINKS_COMMIT}"; then
+          if ! git revert --no-edit "${RELEASE_LINKS_COMMIT}"; then
+            echo "Failed to revert converted links commit ${RELEASE_LINKS_COMMIT}. Tag ${MOD_RELEASE} exists locally only; nothing has been pushed." >&2
+            exit 1
+          fi
+        fi
+
         git push origin release/rc-${MOD_RELEASE}
         git push origin refs/tags/${MOD_RELEASE}
 
