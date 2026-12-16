@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright IBM Corp. 2024, 2026
+# SPDX-License-Identifier: MPL-2.0
+
 import re
 import sys
 import os
@@ -23,8 +26,11 @@ The script supports:
 
 Supported Markdown URL formats:
   - Inline links: [text](url)
-  - Image links: ![alt](image-url)
+  - Image links: ![alt](image-url) and <img src="image-url">
   - Reference-style definitions: [text]: url
+
+When using --repo, images are converted to raw.githubusercontent.com URLs so
+they render on the Terraform Registry. Other links use github.com/blob URLs.
 
 Usage examples:
   # Convert using a base URL
@@ -64,7 +70,29 @@ def construct_github_url(repo: str, release: str) -> str:
 
     return f"https://github.com/{repo}/blob/{release}/"
 
-def convert_markdown_urls(content: str, base_url: str, file_path: Path, root_dir: Path) -> str:
+def construct_github_raw_url(repo: str, release: str) -> str:
+    """
+    Construct GitHub raw content URL from repo and release information.
+
+    Images must use raw URLs because github.com/<repo>/blob/ URLs return an
+    HTML page, which the Terraform Registry cannot render as an image.
+
+    Args:
+        repo (str): Repository in format "owner/repo"
+        release (str): Release tag or branch name
+
+    Returns:
+        str: Complete GitHub raw content base URL
+    """
+    if not repo or not release:
+        return None
+
+    if not re.match(r'^[^/]+/[^/]+$', repo):
+        raise ValueError("Repository must be in format 'owner/repo'")
+
+    return f"https://raw.githubusercontent.com/{repo}/{release}/"
+
+def convert_markdown_urls(content: str, base_url: str, file_path: Path, root_dir: Path, image_base_url: str = None) -> str:
     """
     Convert relative Markdown URLs to absolute URLs using the provided base URL.
 
@@ -73,26 +101,35 @@ def convert_markdown_urls(content: str, base_url: str, file_path: Path, root_dir
         base_url (str): Base URL to prepend to relative URLs
         file_path (Path): Path to the current file being processed
         root_dir (Path): Root directory of the documentation
+        image_base_url (str): Base URL to prepend to relative image URLs (defaults to base_url)
 
     Returns:
         str: Markdown content with converted absolute URLs
     """
     # Calculate the relative path from root to get the correct base URL for this file
     rel_path = file_path.parent.relative_to(root_dir)
-    if str(rel_path) == '.':
-        current_base_url = base_url.rstrip('/')
-    else:
-        current_base_url = f"{base_url.rstrip('/')}/{rel_path}"
+
+    def with_rel_path(url: str) -> str:
+        if str(rel_path) == '.':
+            return url.rstrip('/')
+        return f"{url.rstrip('/')}/{rel_path.as_posix()}"
+
+    current_base_url = with_rel_path(base_url)
+    current_image_base_url = with_rel_path(image_base_url or base_url)
 
     # Regular expression patterns for different types of Markdown URLs
     patterns = [
-        # [text](url) format
-        (r'\[([^\]]+)\]\((?!http|#|mailto:)([^)]+)\)',
-         lambda m: f'[{m.group(1)}]({urljoin(current_base_url + "/", m.group(2))})'
-        ),
-        # ![alt](image-url) format
+        # ![alt](image-url) format, processed first so images get the image base URL
         (r'!\[([^\]]*)\]\((?!http|#)([^)]+)\)',
-         lambda m: f'![{m.group(1)}]({urljoin(current_base_url + "/", m.group(2))})'
+         lambda m: f'![{m.group(1)}]({urljoin(current_image_base_url + "/", m.group(2))})'
+        ),
+        # <img src="image-url"> format
+        (r'(<img\b[^>]*?\bsrc=)(["\'])(?!http|#|data:)([^"\']+)\2',
+         lambda m: f'{m.group(1)}{m.group(2)}{urljoin(current_image_base_url + "/", m.group(3))}{m.group(2)}'
+        ),
+        # [text](url) format, skipping image links
+        (r'(?<!!)\[([^\]]+)\]\((?!http|#|mailto:)([^)]+)\)',
+         lambda m: f'[{m.group(1)}]({urljoin(current_base_url + "/", m.group(2))})'
         ),
         # Reference-style [text][ref] definitions
         (r'^\[([^\]]+)\]:\s*(?!http|#|mailto:)([^\s]+)(.*)$',
@@ -121,13 +158,13 @@ def find_markdown_files(directory: Path) -> List[Path]:
                 markdown_files.append(file_path)
     return sorted(markdown_files)
 
-def process_file(file_path: Path, base_url: str, root_dir: Path, dry_run: bool = False, overwrite: bool = False) -> Tuple[bool, str]:
+def process_file(file_path: Path, base_url: str, root_dir: Path, dry_run: bool = False, overwrite: bool = False, image_base_url: str = None) -> Tuple[bool, str]:
     """Process a single markdown file."""
     try:
         with open(file_path, 'r', encoding='utf-8') as f:
             content = f.read()
 
-        converted_content = convert_markdown_urls(content, base_url, file_path, root_dir)
+        converted_content = convert_markdown_urls(content, base_url, file_path, root_dir, image_base_url)
 
         if content == converted_content:
             return True, f"No changes needed for {file_path}"
@@ -172,11 +209,13 @@ def main():
         print("Warning: --overwrite has no effect with --dry-run")
 
     # Handle GitHub URL construction
+    image_base_url = None
     if args.repo:
         if not args.release:
             parser.error("--release is required when using --repo")
         try:
             base_url = construct_github_url(args.repo, args.release)
+            image_base_url = construct_github_raw_url(args.repo, args.release)
         except ValueError as e:
             parser.error(str(e))
     else:
@@ -210,12 +249,14 @@ def main():
     error_count = 0
 
     print(f"Processing files with base URL: {base_url}")
+    if image_base_url:
+        print(f"Processing images with base URL: {image_base_url}")
     print(f"{'DRY RUN - ' if args.dry_run else ''}Root directory: {root_dir}")
     print(f"Mode: {'Overwrite' if args.overwrite and not args.dry_run else 'Create new files'}")
     print("-" * 60)
 
     for file_path in files_to_process:
-        success, message = process_file(file_path, base_url, root_dir, args.dry_run, args.overwrite)
+        success, message = process_file(file_path, base_url, root_dir, args.dry_run, args.overwrite, image_base_url)
         print(message)
         if success:
             success_count += 1
