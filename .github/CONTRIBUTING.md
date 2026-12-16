@@ -85,78 +85,37 @@ Requirements:
 - The new version must be greater than the current tag
 
 The release process will do the following.
-1. Create a release branch
-1. Update documentation URLs
-1. Create a tagged release
-1. Generate release notes
-1. Create a GitHub release
-1. Update CHANGELOG
-1. Create PR
+1. Create a release branch, `release/rc-<version>`
+1. Convert relative documentation links to absolute URLs pinned to the release (`github.com/<repo>/blob/<version>/` for links, `raw.githubusercontent.com/<repo>/<version>/` for images) and commit them
+1. Generate release notes and update CHANGELOG
+1. Create the release tag on that commit, so the tag holds the pinned links for the Terraform Registry
+1. Revert the converted links on the release branch, so `main` keeps relative links
+1. Push the release branch and tag, and create a GitHub release
+1. Create a PR to `main`, which contains only the CHANGELOG update
+
+Merge the release PR after the release is created.
+
+Run with `-n` (dry run) to print the commands without running them:
 
 ```
- MOD_RELEASE=1.2.3 task release -vn
-task: dynamic variable: "echo \"${PWD##*/}\"" result: "hvd-module-template"
-task: dynamic variable: "git config --local remote.origin.url | cut -d':' -f2 | cut -d'/' -f1" result: "hashicorp"
-task: dynamic variable: "git describe --tags $(git rev-list --tags --max-count=1) 2>/dev/null || echo \"\"" result: ""
-task: "release" started
-task: [release] export MOD_REPO="hvd-module-template"
-export MOD_RELEASE="1.2.3"
-export REPO_OWNER="hashicorp"
-echo "Releasing hashicorp/hvd-module-template version 1.2.3"
+MOD_RELEASE=1.2.3 task release -n
+```
 
-task: [release] git checkout -b release/rc-${MOD_RELEASE}
-task: [release] python .github/scripts/markdown-url-converter/markdown-url-converter.py --repo="hashicorp/hvd-module-template" --release="1.2.3" --overwrite .
+The release runs these commands in order:
 
-task: [release] git commit  --allow-empty -am "Release version ${MOD_RELEASE}"
-task: [release] git tag -a ${MOD_RELEASE} -m "${MOD_RELEASE} release"
-task: [release] git push origin --tags
-task: [release] git revert HEAD --no-edit -n
-task: [release] git commit -m "Revert release commit to retain tag in history"
-task: [release] git push origin release/rc-${MOD_RELEASE}
-task: [release] RELEASE_NOTES=$(gh release view 1.2.3 --repo hashicorp/hvd-module-template --json body --jq .body)
-TEMP_FILE=$(mktemp)
-
-echo "## v1.2.3" > "$TEMP_FILE"
-echo "" >> "$TEMP_FILE"
-echo "$RELEASE_NOTES" >> "$TEMP_FILE"
-echo "" >> "$TEMP_FILE"
-tail -n +1 CHANGELOG.md >> "$TEMP_FILE"
-mv "$TEMP_FILE" CHANGELOG.md
-git add CHANGELOG.md
+```
+git checkout -b release/rc-1.2.3
+python .github/scripts/markdown-url-converter/markdown-url-converter.py --repo="hashicorp/hvd-module-template" --release="1.2.3" --overwrite .
+git commit --allow-empty -am "Release version 1.2.3"
+gh api --method POST /repos/hashicorp/hvd-module-template/releases/generate-notes ...   # release notes
 git commit -m "chore: update CHANGELOG.md for v1.2.3"
-git push origin release/rc-${MOD_RELEASE}
-
-task: [release] git tag -af ${MOD_RELEASE} -m "${MOD_RELEASE} release"
-task: [release] git push origin --tags -f
-task: [release] # Wait for the updated tag to be visible on the remote before creating the release
-for i in {1..10}; do
-  if git ls-remote --tags origin | grep -q "refs/tags/${MOD_RELEASE}$"; then
-    echo "Tag ${MOD_RELEASE} is now available on origin."
-    break
-  fi
-  echo "Waiting for tag ${MOD_RELEASE} to propagate to origin (attempt ${i}/10)..."
-  sleep 3
-done
-gh release create 1.2.3 \
---repo hashicorp/hvd-module-template \
---title "1.2.3" \
---generate-notes --notes-start-tag
-
-task: [release] RELEASE_NOTES=$(gh release view 1.2.3 --repo hashicorp/hvd-module-template --json body --jq .body)
-PR_BODY_FILE=$(mktemp)
-echo "Release version 1.2.3" > "$PR_BODY_FILE"
-echo "" >> "$PR_BODY_FILE"
-echo "$RELEASE_NOTES" >> "$PR_BODY_FILE"
-gh pr create \
---repo hashicorp/hvd-module-template \
---title "Release 1.2.3" \
---body-file "$PR_BODY_FILE" \
---base main \
---head release/rc-${MOD_RELEASE} || true
-
-task: [release] git checkout main
-task: "release" finished
-
+git tag -a 1.2.3 -m "1.2.3 release"
+git revert --no-edit <Release version 1.2.3 commit>   # skipped when no links changed
+git push origin release/rc-1.2.3
+git push origin refs/tags/1.2.3
+gh release create 1.2.3 --repo hashicorp/hvd-module-template --title 1.2.3 --notes-file <release notes>
+gh pr create --repo hashicorp/hvd-module-template --title "Release 1.2.3" --base main --head release/rc-1.2.3
+git checkout main
 ```
 
 > You can also set the `MOD_RELEASE` variable in a `.env.local` file for convenience.
